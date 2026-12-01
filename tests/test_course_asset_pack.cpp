@@ -291,8 +291,10 @@ int main(int argc,char** argv){
                 auto stage_token=[&](std::uint32_t id){
                     for(std::size_t i=0;i<tables.primary_count;++i){
                         const auto& row=tables.primary[i];
-                        if(row.size>=4u&&outrun::driving::Bytes(const_cast<std::uint8_t*>(row.data),row.size).u32(0u)==id)
-                            return row.token;
+                        if(row.size<sizeof(id))continue;
+                        std::uint32_t row_id;
+                        std::memcpy(&row_id,row.data,sizeof(row_id));
+                        if(row_id==id)return row.token;
                     }
                     throw std::runtime_error("request-stage fixture descriptor is missing");
                 };
