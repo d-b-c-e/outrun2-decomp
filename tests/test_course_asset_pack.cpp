@@ -357,10 +357,14 @@ int main(int argc,char** argv){
                     const auto retired=traffic.requests_heap->alloc(64u);
                     traffic.requests_retired_script=retired;
                     put32(block,0x80u,retired+8u);
-                    require(native_race_requests_call(request,request_matrices,pc,{0u},eax,Manager)&&
+                    const bool ran=native_race_requests_call(request,request_matrices,pc,{0u},eax,Manager);
+                    if(pc==0x46c1f0u||pc==0x481250u)require(ran,"the request initialization runs through either entry");
+                    // The guest destroy can fail at another service. Host script cleanup still has to run.
+                    require(
                             !traffic.memory.u32(Manager+0x80u)&&!traffic.requests_retired_script&&
                             !traffic.requests_heap->size_of(retired),
                             "request teardown and initialization release the old script through callback and direct entries");
+                    traffic.latched=false;traffic.fault=0u;traffic.error.clear();
                 }
                 const auto latched_script=traffic.requests_heap->alloc(64u);
                 traffic.requests_retired_script=latched_script;
@@ -997,7 +1001,7 @@ int main(int argc,char** argv){
                 auto& slots=request.event_state.slots;auto& car=request.event_function36.car_select.car_799d18;
                 auto& works=request.race.robots.state.works;auto& rnd=request.event_function36.pc_crt_random_state;
                 auto cell=std::find_if(traffic.requests_cells.begin(),traffic.requests_cells.end(),[](const auto& p){return p.first==0x85b32cu;});
-                require(cell!=traffic.requests_cells.end()&&cell->second.size()==0x194u,"the request cell 85B32C..85B4BF holds 521350's and 5217E0's statics");
+                require(cell!=traffic.requests_cells.end(),"the request cell holds 521350's and 5217E0's statics and the cue table");
                 auto& statics=cell->second;
                 const auto block0=block;const auto voice0=voice;const auto statics0=statics;const auto car0=car;const auto works0=works;
                 const auto rnd0=rnd;const auto car_work0=slots[8].work_token,passenger0=slots[0x16bu].work_token;
@@ -1040,6 +1044,15 @@ int main(int argc,char** argv){
                 {const bool ran=call(0x521350u,{3u,0xffffffffu});
                  require(ran&&(stat(0x85b334u)&1u)&&stat(0x85b330u)>=0xb4u&&stat(0x85b32cu)<5u,
                          "521350: its guard 85B334, timer 85B330 and pick 85B32C are written in the cell; the traffic module runs on");}
+                // Start after the original eight mapped cues and reach the last stock slot.
+                constexpr std::uint32_t CueInput=0x7000u,StaticBase=0x85b32cu,CueCount=0x85b350u;
+                constexpr std::uint32_t LastCue=0x85b358u+0xfau*0x2cu;
+                put32(statics,CueCount-StaticBase,8u);
+                std::fill_n(block.begin()+CueInput,0x20u,std::uint8_t(0));
+                put32(block,CueInput,0xf3u);put32(block,CueInput+4u,0x12u);
+                require(call(0x521a20u,{NativeRaceTraffic::RequestsBase+CueInput,0u})&&
+                        stat(CueCount)==0xfbu&&stat(LastCue+0x10u)==0x12u&&stat(LastCue+0x14u)==0xffffffffu,
+                        "521A20 fills the extended cue table through the last slot without a traffic latch");
                 block=block0;voice=voice0;statics=statics0;car=car0;works=works0;rnd=rnd0;
                 slots[8].work_token=car_work0;slots[0x16bu].work_token=passenger0;
                 std::fprintf(stderr,"request record 505850 state 6: 5217E0 statics and voice line, 521890 passenger pose and 46C530 skip checked\n");

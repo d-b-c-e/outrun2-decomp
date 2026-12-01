@@ -1010,8 +1010,11 @@ void native_race_requests_map(NativeRuntimeContext& c,PcRaceMemory& m){
         // and their guard 85B340 (.bss, zero), writable over the read-only EXE range 85AF00..85B3FF (run-0311 latched at
         // 5217F8 when the cell started at 85B340; the owner's drive of 2026-11-27 latched at 521375, the guard 85B334, as
         // the second request began: no traffic, the slipstream request for good, Wheelkit issue outrun-2006-0022).
+        // 5219B0/521A20 fill cue records at 85B358 with stride 2C. The latter writes
+        // slot FA before checking the incremented count.
+        constexpr std::uint32_t RequestStatics=0x85b32cu,CueTable=0x85b358u,CueBytes=0x2cu,CueSlots=0xfbu;
         static constexpr std::pair<std::uint32_t,std::uint32_t> Cells[]{{0x84d900u,0x80u},{0x850b80u,0x20u},{0x854d00u,0x40u},
-            {0x856940u,0x10u},{0x8572a0u,0x28u},{0x85b32cu,0x194u}};
+            {0x856940u,0x10u},{0x8572a0u,0x28u},{RequestStatics,CueTable-RequestStatics+CueBytes*CueSlots}};
         std::vector<std::uint8_t> data(0x100u);
         std::memcpy(data.data(),exe_image_bytes(0x64f000u,0x100u),0x100u);
         t.requests_cells.emplace_back(0x64f000u,std::move(data));
