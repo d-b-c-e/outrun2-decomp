@@ -68,9 +68,9 @@ float angle_wrap_449470(float x){
 const TranslatedModule* request_clock_module(){
     static const auto functions=[](){
         constexpr std::array<std::uint32_t,5> pcs{0x4af500u,0x409f90u,0x40a170u,0x40a010u,0x449360u};
-        constexpr std::array<std::uint32_t,16> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
+        constexpr std::array<std::uint32_t,21> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
             0x40efa0u,0x40f050u,0x40f140u,0x40f180u,0x449330u,0x409ef0u,0x40a840u,0x43cb40u,0x43e7e0u,
-            0x40eff0u,0x449640u};
+            0x40eff0u,0x449640u,0x409f30u,0x40a2d0u,0x40a440u,0x40a410u,0x40a3e0u};
         std::array<TranslatedFunction,pcs.size()+leaves.size()+1u> found{};
         auto take=[](const TranslatedFunction* f,std::uint32_t pc){
             while(f->pc&&f->pc!=pc)++f;
