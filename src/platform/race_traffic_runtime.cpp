@@ -68,8 +68,9 @@ float angle_wrap_449470(float x){
 const TranslatedModule* request_clock_module(){
     static const auto functions=[](){
         constexpr std::array<std::uint32_t,5> pcs{0x4af500u,0x409f90u,0x40a170u,0x40a010u,0x449360u};
-        constexpr std::array<std::uint32_t,14> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
-            0x40efa0u,0x40f050u,0x40f140u,0x40f180u,0x449330u,0x409ef0u,0x40a840u,0x43cb40u,0x43e7e0u};
+        constexpr std::array<std::uint32_t,16> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
+            0x40efa0u,0x40f050u,0x40f140u,0x40f180u,0x449330u,0x409ef0u,0x40a840u,0x43cb40u,0x43e7e0u,
+            0x40eff0u,0x449640u};
         std::array<TranslatedFunction,pcs.size()+leaves.size()+1u> found{};
         auto take=[](const TranslatedFunction* f,std::uint32_t pc){
             while(f->pc&&f->pc!=pc)++f;
@@ -415,10 +416,11 @@ struct Run {
                 for(std::int32_t i=0;i<n;++i)if(m().u32(base+std::uint32_t(i)*0x78u+4u)==a[0]){v=m().u32(base+std::uint32_t(i)*0x78u+8u);break;}}
             rt.stage_key_635f2c=std::int32_t(a[0]);rt.stage_value_635f30=std::int32_t(v);return v;}
         // ---- START / scene owner words ----
-        case 0x40a7d0u:{ // D3DXVec3TransformCoord(out, in, current): the guest import thunk is not mapped here.
-            const auto p=driving::pc_matrix_point(matrices,{m().f32(a[1]),m().f32(a[1]+4u),m().f32(a[1]+8u)});
+        case 0x40a7d0u:case 0x40a8a0u:{ // Transform a point, or inverse-transform a direction.
+            const driving::CourseProbe in{m().f32(a[1]),m().f32(a[1]+4u),m().f32(a[1]+8u)};
+            const auto p=pc==0x40a7d0u?driving::pc_matrix_point(matrices,in):driving::pc_matrix_inverse_vector(matrices,in);
             m().putf(a[0],p.x);m().putf(a[0]+4u,p.y);m().putf(a[0]+8u,p.z);
-            routed(pc);return a[0];}
+            routed(pc);return pc==0x40a7d0u?a[0]:m().u32(0x89b564u);}
         case 0x456d60u:routed(pc);return c.race.car_world.commrace_7de418[0];
         case 0x499ba0u:routed(pc);return m().u8(0x8367c0u+std::uint32_t(std::int32_t(std::int8_t(a[0]))));
         case 0x4b00e0u:case 0x4b00d0u:   // [8421C0] == 5 / != 0 (as the race manager binding)
