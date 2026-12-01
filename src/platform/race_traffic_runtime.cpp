@@ -27,6 +27,7 @@
 #include "driving/pc_crash.hpp"
 #include "driving/pc_wrecker.hpp"
 #include "driving/pc_course_query.hpp"
+#include "driving/pc_course_spline.hpp"
 #include "driving/pc_course_world.hpp"
 #include "driving/pc_ground_collision.hpp"   // 43D920 (find_selected_course_run)
 #include "driving/pc_wall_geometry.hpp"
@@ -240,7 +241,11 @@ void map_memory(NativeRuntimeContext& c,NativeRaceTraffic& t){
     // 780100..: the course collision roots in PC layout, as the LAN cars map them. The request objects' display
     // (50DBE0 -> 520BD0) reaches 5209A0, whose first course read is [780110 + part * 4]; an unloaded lane's roots
     // are 0 there, as the PC leaves them. A world without its transform leaves them unmapped.
-    if(world.query_ready())map_course_world_pc(m,world);
+    if(world.query_ready()){
+        map_course_world_pc(m,world);
+        // 4951D0/495340 read the two stock course spline coefficients.
+        if(!m.mapped(0x67d94cu,8u))m.map_const(0x67d94cu,exe_image_bytes(0x67d94cu,8u),8u);
+    }
     // 5E3140: the driving parameter arena (5051D0 stores 5E3140 + 4 * column in car +2B4)
     // (a copy: the native leaves take mutable views; nothing writes it)
     if(c.game_mode.driving_data&&c.game_mode.driving_data->parameter_arena.size()==DrivingParameterArenaBytes){
@@ -483,6 +488,18 @@ struct Run {
             m().putf(a[2]+4,p.y);
             if(a[3])m().put32(a[3],polygon);if(a[4])m().put32(a[4],special);if(a[5])m().put32(a[5],kind);
             return r;}
+        case 0x494a70u:{   // CalcHermiteDirectionVector2(out lateral, out longitudinal, quad, forward, back, left, right)
+            routed(pc);
+            auto quad=[&](std::uint32_t p){return driving::course_quad_vertices(m().bytes(p,sizeof(driving::CourseQuad)));};
+            std::array<driving::CourseQuad,4> neighbors{};
+            for(std::size_t i=0;i<neighbors.size();++i)if(a[i+3])neighbors[i]=quad(a[i+3]);
+            const driving::CourseSplineNeighbors sides{a[3]?&neighbors[0]:nullptr,a[4]?&neighbors[1]:nullptr,
+                                                       a[5]?&neighbors[2]:nullptr,a[6]?&neighbors[3]:nullptr};
+            driving::CourseQuad lateral{},longitudinal{};
+            driving::calc_hermite_direction_vector2(lateral,longitudinal,quad(a[2]),sides);
+            std::memcpy(m().at(a[0],sizeof lateral,true),lateral.data(),sizeof lateral);
+            std::memcpy(m().at(a[1],sizeof longitudinal,true),longitudinal.data(),sizeof longitudinal);
+            return 0u;}
         case 0x43e3b0u:{   // GetCsRoadInfoByCsLen(out 0x64, place, polygon hint)
             routed(pc);
             const auto tables=c.start_mode.scene_owner_course_world.tables_or_empty();
