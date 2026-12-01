@@ -507,6 +507,20 @@ struct Run {
             const auto tables=c.start_mode.scene_owner_course_world.tables_or_empty();
             driving::PcRoadInfoContext road{tables,matrices,{c.game_mode.course_runtime.zero_7d3124[1],c.game_mode.course_runtime.zero_7d3178[1]}};
             return driving::pc_get_cs_road_info_by_cs_len(m().bytes(a[0],0x64u),m().bytes(a[1],0x10u),std::int32_t(a[2]),road)?1u:0u;}
+        case 0x43f370u:{   // Section word of the course polygon under the cue object.
+            routed(pc);
+            const auto tables=c.start_mode.scene_owner_course_world.tables_or_empty();
+            driving::CourseWorldQuery query{tables,matrices,c.event_function36.car_select.race_prediction};
+            driving::CourseProbe point{m().f32(a[0]),m().f32(a[0]+4u),m().f32(a[0]+8u)};
+            std::uint32_t polygon=a[0];
+            const auto type=driving::get_y_position_prog(query,0x100u,point,&polygon,nullptr,nullptr);
+            if(polygon==0xffffffffu)return 0u;
+            if(type>=tables.courses.size()||!tables.courses[type].runs.present)
+                missing(pc,"course type without a length table");
+            const auto& lengths=tables.courses[type].runs.lengths;
+            const auto offset=std::size_t(polygon)*2u;
+            if(offset+2u>lengths.size())missing(pc,"polygon outside the length table");
+            return std::uint16_t(lengths.i16(offset));}
         case 0x4a5830u:{   // the car constructor (queue 841AC0) over the car work a0
             routed(pc);
             if(!c.game_mode.driving_data)missing(pc,"driving data pack not loaded");
