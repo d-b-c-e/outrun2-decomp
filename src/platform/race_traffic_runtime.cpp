@@ -62,13 +62,14 @@ float angle_wrap_449470(float x){
 // The race clock, the matrix leaves and 449360's fsin must stay on the translated CPU that
 // calls them, retaining the x87 return and the guest matrix stack's pointer/depth. So do the
 // vector leaves of the request objects' display 50DBE0 (and its 4FB280 / 50C1A0 / 520BD0 /
-// 5209A0), the LAN car set's translations (40A820 / 40EF00 call the D3DX imports it answers).
+// 5209A0) and the place query 43ED20 reached by 50F590's request control.
+// Reuse the LAN car set's translations, including their D3DX imports.
 const TranslatedModule* request_clock_module(){
-    static const std::array<TranslatedFunction,16> functions=[](){
+    static const auto functions=[](){
         constexpr std::array<std::uint32_t,5> pcs{0x4af500u,0x409f90u,0x40a170u,0x40a010u,0x449360u};
-        constexpr std::array<std::uint32_t,10> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
-                                                      0x40efa0u,0x40f050u,0x40f140u,0x40f180u,0x449330u};
-        std::array<TranslatedFunction,16> found{};
+        constexpr std::array<std::uint32_t,14> leaves{0x40a820u,0x40eeb0u,0x40ef00u,0x40ef10u,0x40ef40u,
+            0x40efa0u,0x40f050u,0x40f140u,0x40f180u,0x449330u,0x409ef0u,0x40a840u,0x43cb40u,0x43e7e0u};
+        std::array<TranslatedFunction,pcs.size()+leaves.size()+1u> found{};
         auto take=[](const TranslatedFunction* f,std::uint32_t pc){
             while(f->pc&&f->pc!=pc)++f;
             if(!f->pc)throw std::logic_error("translated request leaf is missing");
