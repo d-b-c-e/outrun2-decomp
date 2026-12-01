@@ -1,5 +1,6 @@
 #include "platform/native_runtime.hpp"
 #include "platform/race_traffic_runtime.hpp"
+#include "platform/translated_crt.hpp"
 #include "platform/race_hud_runtime.hpp"
 #include "platform/race_end_runtime.hpp"
 #include "platform/race_area_runtime.hpp"
@@ -217,6 +218,171 @@ int main(int argc,char** argv){
                     !traffic.latched&&
                     std::isfinite(translated_time)&&translated_time>0.f,
                     "variant-5 request control routes the x87 clock, sprite tick, and voice pump");
+            {
+                // 500150 chooses an unranked race from a course tree that also contains connectors.
+                constexpr auto Manager=NativeRaceTraffic::RequestsBase;
+                auto& course=loaded.course_runtime;
+                auto& license=request.event_function36.frontend_profiles.active;
+                const auto saved_license=license;
+                license.fill(0);
+                constexpr unsigned LastRace=65u;
+                license[0x36eu+LastRace*2u]=7;
+                auto& block=traffic.requests_7f9460;
+                const auto saved=block;
+                put32(block,0x68u,0u);
+                auto record=[&](std::uint32_t kind){
+                    auto bytes=course.selected_7d30a8;
+                    outrun::driving::Bytes row(bytes.data(),bytes.size());
+                    row.put32(0u,kind);
+                    row.put32(8u,4u);
+                    return bytes;
+                };
+                std::array records{record(0xfau),record(LastRace),record(0xffu)};
+                auto* saved_records=course.records_7d33bc;
+                const auto saved_size=course.records_bytes;
+                const auto saved_count=course.active_count_7d33c4;
+                const auto saved_index=course.selected_index;
+                const auto saved_fallback=course.records_fallback;
+                course.records_7d33bc=records.front().data();
+                course.records_bytes=sizeof records;
+                course.active_count_7d33c4=int(records.size());
+                course.selected_index=0;
+                course.records_fallback=false;
+                native_race_area(request).memory_frame=0u;
+                native_race_area_memory(request,nullptr,true);
+                std::uint32_t eax=0u;
+                const bool ran=native_race_requests_call(request,request_matrices,0x500150u,{},eax,Manager);
+                std::uint32_t miles=~0u;
+                const bool awarded=native_race_requests_call(request,request_matrices,0x500070u,{0xfau},miles,Manager);
+                require(awarded&&!traffic.latched&&miles==0u,"connector stage awards zero miles without reading the license");
+                const auto next=traffic.memory.u32(Manager+0x15cu);
+                const auto picked=traffic.memory.u32(Manager+0x158u);
+                course.records_7d33bc=saved_records;
+                course.records_bytes=saved_size;
+                course.active_count_7d33c4=saved_count;
+                course.selected_index=saved_index;
+                course.records_fallback=saved_fallback;
+                native_race_area(request).memory_frame=0u;
+                native_race_area_memory(request,nullptr,true);
+                license=saved_license;
+                std::memcpy(block.data(),saved.data(),saved.size());
+                if(!ran||traffic.latched||picked!=1u||next!=LastRace)
+                    std::fprintf(stderr,"stage choice: ran=%d latched=%d picked=%u next=%u fault=%s\n",
+                                 ran,traffic.latched,picked,next,traffic.error.c_str());
+                require(ran&&!traffic.latched&&picked==1u&&next==LastRace,
+                        "request stage choice skips connector and goal IDs, and keeps the last rankable race type");
+            }
+            {
+                // Follow AREA's changing selection even while START still names the first stage.
+                constexpr auto Manager=NativeRaceTraffic::RequestsBase;
+                auto& course=loaded.course_runtime;
+                auto& area=native_race_area(request);
+                auto& block=traffic.requests_7f9460;
+                const auto saved=block;
+                const auto old_record=course.selected_7d30a8;
+                const auto next_record=course.selected_7d2de0;
+                const auto was_initialized=area.initialized;
+                auto* old_assets=request.event_function36.retail_assets;
+                request.event_function36.retail_assets=&retail;
+                auto area_words=outrun::driving::Bytes(area.area.block.data(),area.area.block.size());
+                constexpr auto Selection=0x7d3188u-PcRaceAreaState::BlockBase;
+                const auto old_selection=area_words.u32(Selection);
+                const auto tables=outrun::driving::course_descriptor_tables_r078(real.descriptors);
+                auto stage_token=[&](std::uint32_t id){
+                    for(std::size_t i=0;i<tables.primary_count;++i){
+                        const auto& row=tables.primary[i];
+                        if(row.size>=4u&&outrun::driving::Bytes(const_cast<std::uint8_t*>(row.data),row.size).u32(0u)==id)
+                            return row.token;
+                    }
+                    throw std::runtime_error("request-stage fixture descriptor is missing");
+                };
+                auto write_stage=[&](auto& bytes,std::uint32_t key,std::uint32_t id){
+                    auto row=outrun::driving::Bytes(bytes.data(),bytes.size());
+                    row.put32(4u,key);row.put32(0x14u,stage_token(id));
+                };
+                write_stage(course.selected_7d30a8,0u,0u);
+                write_stage(course.selected_7d2de0,1u,1u);
+                area.initialized=true;
+                area_words.put32(Selection,0x7d30a8u);
+                put32(block,0x168u,~0u);put32(block,0x170u,~0u);
+                put32(block,0xa8u,1u);put32(block,0x78u,0u);put32(block,0x7cu,0u);
+                std::uint32_t eax=0u;
+                require(native_race_requests_call(request,request_matrices,0x46c240u,{},eax)&&eax==1u&&
+                        traffic.memory.u32(Manager+0x140u)==0u,"request loader follows the AREA's first stage");
+                const auto first=traffic.memory.u32(Manager+0xa4u);
+                const auto first_size=traffic.requests_heap->size_of(first);
+                require(first_size>8u,"first request script is allocated");
+                const auto first_count=traffic.memory.u32(first);
+                put32(block,0x80u,first+8u);put32(block,0xa8u,1u);
+                area_words.put32(Selection,0x7d2de0u);
+                require(native_race_requests_call(request,request_matrices,0x46c240u,{},eax)&&eax==1u&&
+                        traffic.memory.u32(Manager+0x140u)==1u&&
+                        traffic.memory.u32(Manager+0xa4u)!=first,"request loader follows AREA into the next stage");
+                require(traffic.requests_retired_script==first&&traffic.requests_heap->size_of(first)==first_size&&
+                        traffic.memory.u32(first)==first_count,"the replaced script survives while its request is active");
+                const auto current=traffic.memory.u32(Manager+0xa4u);
+                put32(block,0xa8u,1u);
+                request.event_function36.retail_assets=nullptr;
+                require(native_race_requests_call(request,request_matrices,0x46c240u,{},eax)&&eax==0u&&
+                        traffic.requests_retired_script==first&&traffic.requests_heap->size_of(first)==first_size&&
+                        traffic.memory.u32(Manager+0xa4u)==current,
+                        "a failed stage read preserves a predecessor that is still active");
+                put32(block,0x80u,current+8u);
+                require(native_race_requests_call(request,request_matrices,0x46c240u,{},eax)&&eax==0u&&
+                        !traffic.requests_retired_script&&!traffic.requests_heap->size_of(first)&&
+                        traffic.memory.u32(Manager+0xa4u)==current&&traffic.requests_heap->size_of(current)>8u&&
+                        traffic.memory.u32(Manager+0x80u)==current+8u&&traffic.memory.u32(Manager+0xa8u)==1u,
+                        "a failed stage read releases the unused predecessor and preserves the active loader for retry");
+                request.event_function36.retail_assets=&retail;
+                require(native_race_requests_call(request,request_matrices,0x46c240u,{},eax)&&eax==1u&&
+                        traffic.requests_retired_script==current&&traffic.memory.u32(Manager+0xa4u)!=current,
+                        "a stage retry replaces the loader and keeps the script still in use");
+                const auto retry=traffic.memory.u32(Manager+0xa4u);
+                put32(block,0x80u,retry+8u);put32(block,0xa8u,1u);
+                request.event_function36.retail_assets=nullptr;
+                require(native_race_requests_call(request,request_matrices,0x4f12a0u,{0u,Manager+0xa0u,0u,1u},eax)&&eax==1u&&
+                        !traffic.requests_heap->size_of(current)&&traffic.requests_retired_script==retry&&
+                        traffic.requests_heap->size_of(retry)>8u&&traffic.memory.u32(Manager+0x80u)==retry+8u&&
+                        !traffic.memory.u32(Manager+0xa0u)&&!traffic.memory.u32(Manager+0xa4u)&&
+                        traffic.memory.u32(Manager+0xa8u)==3u,
+                        "a failed synchronous stage read clears the loader and retires the active script without leaking its predecessor");
+                request.event_function36.retail_assets=&retail;
+                put32(block,0x80u,0u);
+                require(native_race_requests_call(request,request_matrices,0x46c200u,{0u},eax)&&
+                        !traffic.requests_retired_script&&!traffic.requests_heap->size_of(retry),
+                        "the replaced script is released once the request is no longer active");
+                for(const auto pc:{0x46c230u,0x482cf0u,0x482de0u,0x46c1f0u,0x481250u}){
+                    const auto retired=traffic.requests_heap->alloc(64u);
+                    traffic.requests_retired_script=retired;
+                    put32(block,0x80u,retired+8u);
+                    require(native_race_requests_call(request,request_matrices,pc,{0u},eax,Manager)&&
+                            !traffic.memory.u32(Manager+0x80u)&&!traffic.requests_retired_script&&
+                            !traffic.requests_heap->size_of(retired),
+                            "request teardown and initialization release the old script through callback and direct entries");
+                }
+                const auto latched_script=traffic.requests_heap->alloc(64u);
+                traffic.requests_retired_script=latched_script;
+                put32(block,0x80u,latched_script+8u);
+                traffic.latched=true;
+                require(!native_race_requests_call(request,request_matrices,0x46c230u,{0u},eax)&&
+                        !traffic.memory.u32(Manager+0x80u)&&!traffic.requests_retired_script&&
+                        !traffic.requests_heap->size_of(latched_script),
+                        "request teardown releases the old script after the traffic module has latched");
+                traffic.latched=false;
+                auto uninitialized=std::make_unique<NativeRuntimeContext>();
+                auto& early_traffic=native_race_traffic(*uninitialized);
+                early_traffic.latched=true;
+                require(!native_race_requests_call(*uninitialized,request_matrices,0x46c230u,{0u},eax)&&
+                        !early_traffic.requests_heap&&!early_traffic.requests_retired_script,
+                        "request teardown tolerates a traffic latch before the heap was mapped");
+                std::memcpy(block.data(),saved.data(),saved.size());
+                course.selected_7d30a8=old_record;course.selected_7d2de0=next_record;
+                area_words.put32(Selection,old_selection);
+                area.initialized=was_initialized;
+                request.event_function36.retail_assets=old_assets;
+                native_race_area(request).memory_frame=0u;
+                native_race_area_memory(request,nullptr,true);
+            }
             // The live control runs once per frame on the renderer's stack (event 0x190):
             // every frame must return the caller's depth and pointer unchanged.
             require(request_matrices.depth==0&&request_matrices.current_offset==0,

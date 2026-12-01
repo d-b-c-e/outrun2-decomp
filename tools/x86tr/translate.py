@@ -328,6 +328,14 @@ class Fn:
                 code = self.ins(i)
             except Unsupported as e:
                 raise Unsupported('%x %s: %s' % (a, i.text, e))
+            if a == 0x500070:
+                # The stage-end award can also receive a connector ID. It
+                # has no result slot and awards zero miles.
+                lines.append('    if(ld32(c,esp+4u)>=0x42u){c.eax=0u;c.esp+=8u;return;}')
+            if a == 0x5001A1:
+                # The course tree includes connectors and finish records. The licence
+                # stores results for the 66 race types only (5000FC).
+                lines.append('    if(ecx>=0x42u)goto L_5001c2;')
             lines.append('    {' + code + '}  // %x %s' % (a, i.text))
             # fall-through into an address outside the body cannot happen: every
             # path ends in ret/jmp; a fall-through that leaves the body is a

@@ -154,6 +154,20 @@ void racers_out(NativeRuntimeContext& c,NativeRaceTraffic& t){
     c.start_mode.scene_owner_special_driver_80fb28=std::int32_t(r.special_80fb28);
 }
 void map_course_world_pc(PcRaceMemory& m,const CourseWorldRuntime& world);
+
+bool request_uses_script(const NativeRaceTraffic& t,const PcRaceMemory& m,std::uint32_t script){
+    constexpr auto Manager=NativeRaceTraffic::RequestsBase;
+    const auto active=m.u32(Manager+0x80u);
+    return active>=script&&active-script<t.requests_heap->size_of(script);
+}
+
+void release_retired_request_script(NativeRaceTraffic& t,const PcRaceMemory& m){
+    if(t.requests_retired_script&&!request_uses_script(t,m,t.requests_retired_script)){
+        t.requests_heap->free(t.requests_retired_script);
+        t.requests_retired_script=0;
+    }
+}
+
 void map_memory(NativeRuntimeContext& c,NativeRaceTraffic& t){
     OR2_PERF_ZONE("traffic map_memory");
     auto& m=t.memory;m.clear();
@@ -777,11 +791,23 @@ struct Run {
             std::string relative=guest_string(m(),a[0]);
             while(!relative.empty()&&(relative[0]=='\\'||relative[0]=='/'))relative.erase(0,1);
             for(auto& ch:relative)if(ch=='\\')ch='/';
-            if(const auto old=m().u32(loader+4u)){t.requests_heap->free(old);m().put32(loader+4u,0u);}
+            const auto old=m().u32(loader+4u);
+            const bool stage_script=loader==NativeRaceTraffic::RequestsBase+0xa0u;
+            // Reclaim the preceding script before either outcome can retire the current one.
+            if(stage_script)release_retired_request_script(t,m());
+            const bool keep_old=stage_script&&old&&request_uses_script(t,m(),old);
+            // +80 can point into only one of the disjoint heap allocations.
+            if(keep_old&&t.requests_retired_script&&t.requests_retired_script!=old)
+                missing(pc,"two active request scripts");
+            auto retire=[&]{
+                if(keep_old)t.requests_retired_script=old;
+                else t.requests_heap->free(old);
+            };
             std::vector<std::uint8_t> bytes;
             auto* store=c.event_function36.retail_assets;
             if(!store||!retail_asset_read_relative(*store,relative,bytes,8u<<20)||bytes.size()<8u){
                 if(a[2])return 0u;                               // 4F12F8: the async open failed
+                retire();
                 m().put32(loader,0u);m().put32(loader+4u,0u);m().put32(loader+8u,3u);return 1u;}
             const std::uint32_t base=t.requests_heap->alloc(std::uint32_t(bytes.size()));
             if(!base)missing(pc,"request manager heap full ("+relative+")");
@@ -791,6 +817,7 @@ struct Run {
                 const std::uint32_t patch=m().u32(base+8u+k*8u),target=m().u32(base+12u+k*8u);
                 if(patch+4u>bytes.size()||target>bytes.size())missing(pc,relative+": relocation outside the file");
                 m().put32(base+patch,base+target);}
+            retire();
             m().put32(loader+4u,base);m().put32(loader,base+8u+relocs*8u);m().put32(loader+8u,3u);
             return 1u;}
         case 0x4f1a90u:case 0x4f1ba0u:{
@@ -1282,18 +1309,20 @@ std::uint32_t requests_stage_script_4829d0(NativeRuntimeContext& c,PcRaceContext
         PcRaceCall k{};k.pc=pc;for(auto v:args)k.args[k.argc++]=v;return ctx.service(k);};
     if(m.i32(B+0xa8u)>=3)return 1u;
     const auto& rt=c.game_mode.course_runtime;
-    auto course_id=[&](const std::array<std::uint8_t,driving::PcCourseRecord44d720Size>& record)->std::uint32_t{
-        std::uint32_t token;std::memcpy(&token,record.data()+0x14u,4);
+    auto course_id=[&](std::uint32_t token)->std::uint32_t{
         if(!c.game_mode.course_assets)throw TrafficUnported(0x4829d0u,"no course descriptors");
         const auto tables=driving::course_descriptor_tables_r078(c.game_mode.course_assets->descriptors);
         for(std::size_t i=0;i<tables.primary_count;++i)if(tables.primary[i].token==token&&tables.primary[i].size>=4u){
             std::uint32_t id;std::memcpy(&id,tables.primary[i].data,4);return id;}
         throw TrafficUnported(0x4829d0u,"stage descriptor token not in the course tables");};
     if(m.u32(B+0x168u)==0xffffffffu){
-        std::uint32_t key=0xfu;if(rt.selected_copy_active)std::memcpy(&key,rt.selected_7d30a8.data()+4u,4);   // 44C830
-        m.put32(B+0x13cu,key);
-        if(key==0xfu){std::uint32_t k2;std::memcpy(&k2,rt.selected_7d2de0.data()+4u,4);m.put32(B+0x13cu,k2);m.put32(B+0x140u,course_id(rt.selected_7d2de0));}
-        else m.put32(B+0x140u,course_id(rt.selected_7d30a8));
+        // 482A19 follows the live AREA selection as the course advances. START can call
+        // this before AREA is initialized, when its own selected record is authoritative.
+        auto record=m.u32(0x7d3188u);
+        if(!record&&rt.selected_copy_active)record=0x7d30a8u;
+        if(!record||m.u32(record+4u)==0xfu)record=0x7d2de0u;
+        m.put32(B+0x13cu,m.u32(record+4u));
+        m.put32(B+0x140u,course_id(m.u32(record+0x14u)));
     }else{
         const std::uint32_t v=m.u32(B+0x168u);
         m.put32(B+0x13cu,v);m.put32(B+0x16cu,service(0x44c940u,{v})-1u);
@@ -1377,7 +1406,18 @@ bool native_race_requests_call(NativeRuntimeContext& c,driving::PcMatrixStack& m
                                std::initializer_list<std::uint32_t> args,std::uint32_t& eax,std::uint32_t ecx,
                                std::uint32_t* start_local){
     auto& t=native_race_traffic(c);
-    if(t.latched)return false;
+    const bool reset_script_lifetime=pc==0x46c1f0u||pc==0x46c230u||
+        (ecx==NativeRaceTraffic::RequestsBase&&(pc==0x481250u||pc==0x482cf0u||pc==0x482de0u));
+    auto finish_script_lifetime=[&]{
+        // The translated destroy leaves +80 untouched, even after dropping its script.
+        put32(t.requests_7f9460.data()+0x80u,0u);
+        if(t.requests_heap)t.requests_heap->free(t.requests_retired_script);
+        t.requests_retired_script=0u;
+    };
+    if(t.latched){
+        if(reset_script_lifetime)finish_script_lifetime();
+        return false;
+    }
     bool done=false;
     const bool ok=run_traffic(c,matrices,[&](PcRaceContext& ctx){
         if(start_local)ctx.m.map(PcRaceLocal44E590,reinterpret_cast<std::uint8_t*>(start_local),sizeof(*start_local));
@@ -1385,6 +1425,7 @@ bool native_race_requests_call(NativeRuntimeContext& c,driving::PcMatrixStack& m
         if(pc==0x46c4d0u){eax=requests_resources_481590(c,ctx.m);done=true;return;}
         PcRaceCall k{};k.pc=pc;k.ecx=ecx;k.argc=std::uint32_t(args.size());
         unsigned i=0;for(auto a:args)k.args.at(i++)=a;
+        if(pc==0x4f12a0u){eax=ctx.service(k);done=true;return;}
         // 46C2xx..46C4xx wrappers outside the bulk translation: their method (ECX = 7F9460)
         static constexpr std::pair<std::uint32_t,std::uint32_t> Methods[]{
             {0x46c200u,0x482140u},{0x46c210u,0x481810u},{0x46c220u,0x481a40u},{0x46c230u,0x482cf0u},
@@ -1394,7 +1435,10 @@ bool native_race_requests_call(NativeRuntimeContext& c,driving::PcMatrixStack& m
         if(!bulk_translated(k.pc))for(const auto& [w,method]:Methods)if(w==k.pc){k.pc=method;k.ecx=NativeRaceTraffic::RequestsBase;break;}
         if(k.pc==0x46c1f0u&&!bulk_translated(k.pc)){k.pc=0x481250u;k.ecx=NativeRaceTraffic::RequestsBase;k.argc=1;k.args[0]=0u;}
         if(!bulk_translated(k.pc))throw TrafficUnported(pc,"request manager entry neither native nor translated");
-        eax=bulk_call(ctx.m,ctx.service,k,&matrices,&c.event_function36.pc_crt_random_state,request_clock_module());done=true;});
+        eax=bulk_call(ctx.m,ctx.service,k,&matrices,&c.event_function36.pc_crt_random_state,request_clock_module());
+        if(pc==0x46c200u)release_retired_request_script(t,ctx.m);
+        done=true;});
+    if(reset_script_lifetime)finish_script_lifetime();
     return ok&&done;
 }
 bool native_race_requests_event(NativeRuntimeContext& c,std::uint32_t callback,std::uint32_t work,driving::PcMatrixStack& matrices){

@@ -106,11 +106,16 @@ void adjust_view(driving::Bytes camera,driving::Bytes car,const platform::Camera
     }
     // The runtime's position offset for this car, view and framing (centimetres along the camera's own axes): render
     // only, never written to the authored or smoothed eye, target or angle fields.
-    if(h.set.view==int(h.view)&&(h.set.right_cm!=0.f||h.set.up_cm!=0.f||h.set.forward_cm!=0.f)){
-        std::array<std::uint8_t,64> base{};std::memcpy(base.data(),s.current().data(),64);
-        driving::pc_matrix_identity(s);
-        driving::pc_matrix_translate_vector(s,{-h.set.right_cm*.01f,-h.set.up_cm*.01f,h.set.forward_cm*.01f});
-        driving::pc_matrix_multiply_current(s,driving::Bytes(base.data(),base.size()));
+    if(h.set.view==int(h.view)){
+        // Start from the game's per-car in-car eye and move it back into the seat for Realistic.
+        constexpr float cockpit_seat_back_cm=45.f;
+        const float forward_cm=h.set.forward_cm-(h.view==1&&h.set.realistic?cockpit_seat_back_cm:0.f);
+        if(h.set.right_cm!=0.f||h.set.up_cm!=0.f||forward_cm!=0.f){
+            std::array<std::uint8_t,64> base{};std::memcpy(base.data(),s.current().data(),64);
+            driving::pc_matrix_identity(s);
+            driving::pc_matrix_translate_vector(s,{-h.set.right_cm*.01f,-h.set.up_cm*.01f,forward_cm*.01f});
+            driving::pc_matrix_multiply_current(s,driving::Bytes(base.data(),base.size()));
+        }
     }
     // Bumper and Cockpit turn about 0.06 s behind the car (art of rally's BonnetCamera.Smooth); the body is not in those
     // pictures, so the lag only steadies the world. The Bonnet view draws the bonnet, which is rigid on the car: a view

@@ -94080,6 +94080,7 @@ void F_500070(Cpu& c){
     (void)f;const u32 esp0=esp,ret0=ld32(c,esp);(void)ret0;
     goto L_500070;                // the body is in address order; execution starts at the entry
 L_500070:
+    if(ld32(c,esp+4u)>=0x42u){c.eax=0u;c.esp+=8u;return;}
     {{const u32 v=ebx;esp-=4;st32(c,esp,v);}}  // 500070 push   ebx
     {ebx=ld32(c,u32(esp+0x8u));}  // 500071 mov    ebx,DWORD PTR [esp+0x8]
     {{const u32 v=ebp;esp-=4;st32(c,esp,v);}}  // 500075 push   ebp
@@ -94215,6 +94216,7 @@ L_500190:
 L_50019d:
     {ecx=ld32(c,u32(eax));}  // 50019d mov    ecx,DWORD PTR [eax]
     {edx=0u;f.cf=f.of=false;f.zf=true;f.sf=false;f.pf=true;}  // 50019f xor    edx,edx
+    if(ecx>=0x42u)goto L_5001c2;
     {edx=(edx&0xffffff00u)|((ld8(c,u32(ecx*2u+0x7c274eu)))&0xffu);}  // 5001a1 mov    dl,BYTE PTR [ecx*2+0x7c274e]
     {{const u32 r=logic<32>(f,edx&0xfu);edx=r;}}  // 5001a8 and    edx,0xf
     {(void)sub<32>(f,edx,0x7u);}  // 5001ab cmp    edx,0x7
