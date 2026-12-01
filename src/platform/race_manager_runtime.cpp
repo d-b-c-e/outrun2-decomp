@@ -142,8 +142,9 @@ struct Binding final : RaceManagerServices {
     std::uint8_t pc_48b350()override{routed(0x48b350u);
         return driving::platform_counter_lt_60_48b350(std::int32_t(c.start_mode.frontend_prepare.output_code_656234))?1u:0u;}
     std::uint32_t pc_46c500()override{
-        if(c.start_mode.manager_state_7f94c0==0u){routed(0x46c500u);return 0u;}   // 55A930() == 0: no 7F94C8 read
-        fault(0x46c500u,"network session word 7F94C8 not owned");
+        routed(0x46c500u);
+        // 55A930 gates the request manager in C2C too. Only the session word identifies LAN.
+        return c.start_mode.manager_state_7f94c0&&area.u32(0x7f94c8u)==1u?1u:0u;
     }
     // The goal side test of 4513C0 (network races and Time Attack with 48B350): the area
     // matrix 7D3190 on the matrix stack, the car's position in its frame.
